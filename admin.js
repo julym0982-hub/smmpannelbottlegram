@@ -1324,7 +1324,7 @@ module.exports = function mountAdminPanel(app, deps) {
       if (hr) { Object.assign(hr, data); await hr.save(); }
       else await HelpRequest.create({ orderId: String(o._id), orderNo: o.orderNo, userId: o.userId, type, provider: o.provider, providerOrderId: o.providerOrderId, ...data });
       log(req, 'help_manual', `#${o.orderNo} ${type}`);
-      res.json({ ok: true, auto: data.auto, refillId: data.refillId || null, supportText: `Order ${o.providerOrderId} ${type === 'speed' ? 'speed up' : 'refill'} please` });
+      res.json({ ok: true, auto: data.auto, refillId: data.refillId || null, supportText: o.provider === 'morethanpanel' ? `${o.providerOrderId} ${type}` : `Order ${o.providerOrderId} ${type === 'speed' ? 'speed up' : 'refill'} please` });
     } finally { helpBusy.delete(key); }
   }));
 
