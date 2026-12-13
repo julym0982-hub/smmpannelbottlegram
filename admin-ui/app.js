@@ -856,7 +856,7 @@
       list.replaceChildren();
       if (!r.items.length) list.appendChild(empty(status === 'open' ? '🎉 စောင့်ဆိုင်းနေတာ မရှိပါ' : 'မှတ်တမ်း မရှိပါ'));
       r.items.forEach(x => {
-        const msgText = `Order ${x.providerOrderId} ${x.type === 'refill' ? 'refill please' : x.type === 'speed' ? 'speed up please' : 'cancel please'}`;
+        const msgText = x.provider === 'morethanpanel' && x.type !== 'cancel' ? `${x.providerOrderId} ${x.type}` : `Order ${x.providerOrderId} ${x.type === 'refill' ? 'refill please' : x.type === 'speed' ? 'speed up please' : 'cancel please'}`;
         list.appendChild(h('div', { class: 'card' },
           h('div', { class: 'row nowrap' }, h('strong', { class: 'grow' }, TYPE[x.type] || x.type), x.auto ? h('span', { class: 'pill ok' }, 'API ပို့ပြီး') : h('span', { class: 'pill warn' }, 'Manual'), h('span', { class: 'muted small' }, ago(x.createdAt))),
           h('div', { style: 'height:8px' }),
