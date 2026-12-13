@@ -1675,7 +1675,14 @@ bot.action(/^help_a_([0-9a-fA-F]{24})_(refill|speed|cancel)$/, async (ctx) => {
   const type = ctx.match[2];
   const order = await Order.findById(ctx.match[1]);
   if (!order || order.userId !== String(ctx.from.id)) return ctx.reply(texts.t('help_not_found'));
-  const status = String(order.status).toLowerCase();
+  let status = String(order.status).toLowerCase();
+  // the saved status can lag behind the provider - ask again before saying "not finished yet"
+  if (type === 'refill' && status !== 'completed' && order.providerOrderId) {
+    try {
+      const live = await providers.orderStatus(order.provider, order.providerOrderId);
+      if (live && String(live.status).toLowerCase() === 'completed') status = 'completed';
+    } catch (err) { logFailure('live status check failed', err); }
+  }
   const done = status === 'completed';
   const cancelled = ['canceled', 'cancelled'].includes(status) || order.refunded;
 
@@ -1686,7 +1693,6 @@ bot.action(/^help_a_([0-9a-fA-F]{24})_(refill|speed|cancel)$/, async (ctx) => {
   }
   if (cancelled) return ctx.reply(texts.t('help_cancelled'));
   if (type === 'speed' && (done || status === 'partial')) return ctx.reply(texts.t('help_speed_done'));
-  if (type === 'refill' && svc && svc.refill === false) return ctx.reply(texts.t('help_refill_unsupported'));
   if (type === 'refill' && !done) return ctx.reply(texts.t('help_refill_not_done'));
 
   // same request for the same order only once per 24h (stops button spamming)

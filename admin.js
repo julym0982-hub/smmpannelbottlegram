@@ -1279,6 +1279,55 @@ module.exports = function mountAdminPanel(app, deps) {
   // ======================================================================
   // Help Order requests (refill / speed up / cancel from the bot)
   // ======================================================================
+  // find an order by the bot's Order ID (what the user sees) or the provider's order id
+  async function findHelpOrder(raw) {
+    const q = String(raw || '').trim().replace(/^#/, '');
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(q)) throw fail(400, 'Order ID မှန်အောင် ထည့်ပါ');
+    let order = /^\d{1,12}$/.test(q) ? await Order.findOne({ orderNo: Number(q) }) : null;
+    if (!order) order = await Order.findOne({ providerOrderId: q });
+    if (!order && isOid(q)) order = await Order.findById(q);
+    if (!order) throw fail(404, 'Order ID မတွေ့ပါ');
+    return order;
+  }
+  api.get('/help/lookup', wrap(async (req, res) => {
+    const o = await findHelpOrder(req.query.q);
+    const users = await withUsers([o.toObject()]);
+    res.json({
+      orderId: String(o._id), orderNo: o.orderNo || null, userId: o.userId, userName: userLabel(users[o.userId], o.userId),
+      provider: o.provider, providerOrderId: o.providerOrderId || '', link: o.link || '', quantity: o.quantity, status: o.status,
+      label: `${o.categoryLabel || ''} ${o.serviceLabel || ''}`.trim()
+    });
+  }));
+  // admin-started refill / speed up
+  const helpBusy = new Set();
+  api.post('/help/manual', wrap(async (req, res) => {
+    const type = req.body.type === 'speed' ? 'speed' : req.body.type === 'refill' ? 'refill' : null;
+    if (!type) throw fail(400, 'အမျိုးအစား မမှန်ပါ');
+    const o = await findHelpOrder(req.body.orderId);
+    if (!o.providerOrderId) throw fail(400, 'ဒီ order မှာ provider order ID မရှိပါ');
+    const key = `${o._id}:${type}`;
+    if (helpBusy.has(key)) throw fail(409, 'လုပ်နေဆဲပါ၊ ခဏစောင့်ပါ');
+    helpBusy.add(key);
+    try {
+      let hr = await HelpRequest.findOne({ orderId: String(o._id), type, status: 'open' });
+      if (hr && hr.auto) throw fail(409, `Refill #${hr.refillId} လုပ်နေဆဲပါ`);
+      const data = { auto: false, result: 'Admin: speed up - provider support ထံ စာပို့ရန်' };
+      if (type === 'refill') {
+        try {
+          data.refillId = await providers.refillOrder(o.provider, o.providerOrderId);
+          data.auto = true; data.result = `Admin: provider refill #${data.refillId} ပို့ပြီး`;
+        } catch (err) {
+          log(req, 'help_refill_error', `#${o.orderNo} ${err.message}`);
+          throw fail(502, `Refill မရပါ - ${o.provider}: ${err.message}`);
+        }
+      }
+      if (hr) { Object.assign(hr, data); await hr.save(); }
+      else await HelpRequest.create({ orderId: String(o._id), orderNo: o.orderNo, userId: o.userId, type, provider: o.provider, providerOrderId: o.providerOrderId, ...data });
+      log(req, 'help_manual', `#${o.orderNo} ${type}`);
+      res.json({ ok: true, auto: data.auto, refillId: data.refillId || null, supportText: `Order ${o.providerOrderId} ${type === 'speed' ? 'speed up' : 'refill'} please` });
+    } finally { helpBusy.delete(key); }
+  }));
+
   api.get('/help', wrap(async (req, res) => {
     const status = req.query.status === 'done' ? 'done' : 'open';
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
@@ -1294,7 +1343,7 @@ module.exports = function mountAdminPanel(app, deps) {
       items: rows.map(h => {
         const o = byId[h.orderId] || {};
         return {
-          id: String(h._id), type: h.type, status: h.status, auto: !!h.auto, result: h.result || '', createdAt: h.createdAt,
+          id: String(h._id), orderId: h.orderId, type: h.type, status: h.status, auto: !!h.auto, result: h.result || '', createdAt: h.createdAt,
           userId: h.userId, userName: userLabel(users[h.userId], h.userId), orderNo: h.orderNo || null,
           provider: h.provider, providerOrderId: h.providerOrderId,
           label: `${o.categoryLabel || ''} ${o.serviceLabel || ''}`.trim(), link: o.link || '', quantity: o.quantity, orderStatus: o.status || 'deleted'
