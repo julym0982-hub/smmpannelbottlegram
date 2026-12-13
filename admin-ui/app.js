@@ -186,19 +186,19 @@
   // ------------------------------------------------------------------
   // app state + routing
   // ------------------------------------------------------------------
-  const state = { me: null, pending: 0, route: 'dashboard', sound: false, timers: [] };
+  const state = { me: null, pending: 0, openHelp: 0, route: 'dashboard', sound: false, timers: [] };
   try { state.sound = localStorage.getItem('smm_sound') === '1'; } catch (_) {}
 
   const NAV = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dash' },
     { id: 'deposits', label: 'ငွေဖြည့်', icon: 'cash' },
     { id: 'orders', label: 'Orders', icon: 'cart' },
+    { id: 'help', label: 'Refill/Speed', icon: 'help' },
     { id: 'users', label: 'Users', icon: 'users' },
     { id: 'services', label: 'Services', icon: 'box' }
   ];
   const MORE = [
     { id: 'ai', label: 'AI Bot', icon: 'bot' },
-    { id: 'help', label: 'Help Orders', icon: 'help' },
     { id: 'accounts', label: 'TG Accounts', icon: 'users' },
     { id: 'ml', label: 'ML TopUp', icon: 'cart' },
     { id: 'coupons', label: 'Coupon', icon: 'gift' },
@@ -221,7 +221,8 @@
     const view = h('div', { id: 'view' });
     const navLink = (n, cls) => h('a', { href: '#' + n.id, class: (state.route === n.id ? 'on ' : '') + (cls || '') },
       icon(n.icon), n.label,
-      n.id === 'deposits' && state.pending ? h('span', { class: 'badge-dot', 'data-pend': '1' }, state.pending > 99 ? '99+' : state.pending) : null);
+      n.id === 'deposits' && state.pending ? h('span', { class: 'badge-dot', 'data-pend': '1' }, state.pending > 99 ? '99+' : state.pending) : null,
+      n.id === 'help' && state.openHelp ? h('span', { class: 'badge-dot', 'data-help': '1' }, state.openHelp > 99 ? '99+' : state.openHelp) : null);
     const moreActive = MORE.some(m => m.id === state.route);
     app.appendChild(h('div', { class: 'shell' },
       h('aside', { class: 'side' },
@@ -342,6 +343,7 @@
     renderRoot();
   }
   let lastLatest = undefined;
+  let helpSeen = false;
   async function pollAlerts() {
     if (!state.me) return;
     try {
@@ -357,6 +359,11 @@
         if (state.route === 'deposits' && typeof state.refreshDeposits === 'function') state.refreshDeposits();
       }
       lastLatest = a.latestPendingId;
+      const openHelp = a.openHelp || 0;
+      if (helpSeen && openHelp > state.openHelp) { toast('🆘 Refill / Speed up တောင်းဆိုမှု အသစ်ရောက်ပါပြီ'); if (state.sound) beep(); }
+      helpSeen = true; state.openHelp = openHelp;
+      document.querySelectorAll('[data-help]').forEach(e => e.remove());
+      if (openHelp) document.querySelectorAll('a[href="#help"]').forEach(a2 => a2.appendChild(h('span', { class: 'badge-dot', 'data-help': '1' }, openHelp > 99 ? '99+' : openHelp)));
       if (prev !== state.pending) {
         document.title = (state.pending ? `(${state.pending}) ` : '') + 'SMM Admin';
         document.querySelectorAll('[data-pend]').forEach(e => e.remove());
@@ -805,8 +812,45 @@
     const chips = h('div', { class: 'chips', style: 'margin-bottom:12px' });
     const TYPE = { refill: '♻️ Refill', speed: '⚡ Speed up', cancel: '❌ Cancel' };
     function drawChips() { chips.replaceChildren(...[['open', 'စောင့်ဆိုင်းဆဲ'], ['done', 'ပြီးပြီ']].map(([k, l]) => h('button', { class: 'chip' + (status === k ? ' on' : ''), onclick: () => { status = k; page = 1; drawChips(); load(); } }, l))); }
-    view.append(h('div', { class: 'muted small', style: 'margin-bottom:10px' }, 'User တွေ Bot ထဲက "Order အကူအညီ" ကနေ တောင်းထားတာတွေပါ။ Provider order ID ကို copy ကူးပြီး provider ရဲ့ support chat မှာ ပို့ပါ၊ ပြီးရင် "ဆောင်ရွက်ပြီး" နှိပ်ပါ။ User ဆီ အလိုအလျောက် အကြောင်းကြားပါမယ်။'), chips, list);
+    view.append(h('div', { class: 'muted small', style: 'margin-bottom:10px' }, 'User တွေ Bot ထဲက "Order အကူအညီ" ကနေ တောင်းထားတာတွေပါ။ Provider order ID ကို copy ကူးပြီး provider ရဲ့ support chat မှာ ပို့ပါ၊ ပြီးရင် "ဆောင်ရွက်ပြီး" နှိပ်ပါ။ User ဆီ အလိုအလျောက် အကြောင်းကြားပါမယ်။'), actionCard(), chips, list);
     drawChips();
+
+    // small message box: progress -> success / error
+    function msgBox(title) {
+      const body = h('div', { class: 'stack' }, h('div', {}, '⏳ Refill လုပ်ငန်းစဉ် စတင်နေပါပြီ၊ လုပ်နေပါပြီ...'));
+      const m = modal(title, body);
+      return { close: m.close, show: (text, extra) => body.replaceChildren(h('div', {}, text), extra || '', h('button', { class: 'btn primary', onclick: m.close }, 'OK')) };
+    }
+    async function runHelp(btn, orderId, type) {
+      btn.disabled = true;
+      const box = msgBox(type === 'speed' ? '⚡ Speed up' : '♻️ Refill');
+      try {
+        const r = await POST('/help/manual', { orderId, type });
+        if (r.auto) box.show(`✅ Refill စတင်ပါပြီ (Refill #${r.refillId})။ ပြီးရင် User ဆီ အလိုအလျောက် အကြောင်းကြားပါမယ်။`);
+        else box.show('📝 စာရင်းထဲ ထည့်ပြီးပါပြီ။ Speed up က API မရှိလို့ အောက်ကစာကို copy ကူးပြီး provider support ထံ ပို့ပါ။', copyBtn(r.supportText, 'Support စာ copy'));
+        load(); pollAlerts();
+      } catch (e) { box.show('❌ ' + (e.message || 'Error')); }
+      finally { btn.disabled = false; }
+    }
+    // admin starts a refill / speed up by Order ID
+    function actionCard() {
+      const input = h('input', { type: 'text', placeholder: 'Order ID (User ID သို့ Provider order ID)' });
+      const start = (type) => async (e) => {
+        const btn = e.currentTarget, q = input.value.trim();
+        if (!q) return toast('Order ID ထည့်ပါ', 'err');
+        let o; try { o = await GET('/help/lookup?q=' + encodeURIComponent(q)); } catch (err) { msgBox('Error').show('❌ ' + err.message); return; }
+        const info = h('div', { class: 'stack' },
+          h('div', {}, `User: ${o.userName} (${o.userId})`),
+          h('div', { class: 'mono' }, `Order #${o.orderNo || '-'} → ${o.provider} ${o.providerOrderId || '-'}`),
+          h('div', {}, `${o.label} · ${fmt(o.quantity)} · ${o.status}`),
+          h('div', { class: 'small muted', style: 'word-break:break-all' }, o.link));
+        if (await confirmBox(type === 'speed' ? 'Speed up လုပ်မလား' : 'Refill လုပ်မလား', info, 'လုပ်မည်')) runHelp(btn, o.orderId, type);
+      };
+      return h('div', { class: 'card', style: 'margin-bottom:12px' }, h('div', { class: 'stack' }, input,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary grow', onclick: start('refill') }, '♻️ Refill'),
+          h('button', { class: 'btn grow', onclick: start('speed') }, '⚡ Speed up'))));
+    }
     async function load() {
       let r; try { r = await GET(`/help?status=${status}&page=${page}`); } catch (e) { return fail(e); }
       list.replaceChildren();
@@ -826,6 +870,7 @@
           ]),
           h('div', { class: 'row', style: 'margin-top:12px' },
             copyBtn(msgText, 'Support စာ copy'),
+            status === 'open' && x.type === 'refill' && !x.auto ? h('button', { class: 'btn primary', onclick: (e) => runHelp(e.currentTarget, x.orderId, 'refill') }, '♻️ API Refill') : null,
             status === 'open' ? h('button', { class: 'btn ok grow', onclick: (e) => busy(e.target, async () => { await POST(`/help/${x.id}/done`, {}); toast('ပြီးပြီ၊ User ကို အကြောင်းကြားပြီး', 'ok'); load(); pollAlerts(); }) }, '✅ ဆောင်ရွက်ပြီး') : null,
             status === 'open' ? h('button', { class: 'btn', onclick: async (e) => { const v = await promptBox('User ဆီ စာနဲ့ အကြောင်းကြားမည်', 'ပို့မည့်စာ', { textarea: true, okLabel: 'ပို့ပြီး ပြီးစီးမည်' }); if (v) busy(e.target, async () => { await POST(`/help/${x.id}/done`, { message: v }); toast('ပို့ပြီး', 'ok'); load(); pollAlerts(); }); } }, '✉️ စာနဲ့') : null,
             h('button', { class: 'btn danger', onclick: async (e) => { if (await confirmBox('ဖျက်မည်', 'ဒီ request ကို ဖျက်မလား?', 'ဖျက်မည်', true)) busy(e.target, async () => { await DEL('/help/' + x.id); load(); }); } }, '🗑'))));
